@@ -8,6 +8,10 @@ import { useAuth } from "@/components/Providers";
 import { Button, Field, Input } from "@/components/ui";
 import { LogoMark } from "@/components/shell/Logo";
 
+// A password-reset email link lands here with "type=recovery" in the address. Read it before the Supabase client
+// tidies the address, so the person is asked for a new password instead of being signed straight in.
+const RECOVERY_LINK = typeof window !== "undefined" && /type=recovery/.test(window.location.hash);
+
 export default function LoginPage() {
   const router = useRouter();
   const { ready, session, blocked, signOut } = useAuth();
@@ -15,8 +19,24 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "bad" | "good"; text: string } | null>(null);
+  const [recovery, setRecovery] = useState(RECOVERY_LINK);
 
-  useEffect(() => { if (ready && session && !blocked) router.replace("/"); }, [ready, session, blocked, router]);
+  useEffect(() => {
+    const { data } = db.auth.onAuthStateChange((event) => { if (event === "PASSWORD_RECOVERY") setRecovery(true); });
+    return () => data.subscription.unsubscribe();
+  }, []);
+  useEffect(() => { if (ready && session && !blocked && !recovery) router.replace("/"); }, [ready, session, blocked, recovery, router]);
+
+  async function setNewPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (password.length < 8) { setMsg({ tone: "bad", text: "Use at least 8 characters." }); return; }
+    setBusy(true); setMsg(null);
+    const { error } = await db.auth.updateUser({ password });
+    setBusy(false);
+    if (error) { setMsg({ tone: "bad", text: error.message }); return; }
+    setPassword("");
+    setRecovery(false);
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -45,6 +65,17 @@ export default function LoginPage() {
             This account has no active access. Ask the admin to add or re-activate you.
             <Button className="mt-4 w-full" onClick={signOut}>Sign out</Button>
           </div>
+        ) : recovery ? (
+          <form onSubmit={setNewPassword} className="space-y-4">
+            <h1 className="text-[26px] font-light tracking-tight text-ink">Set a new password</h1>
+            <Field label="New password">
+              <Input type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+            </Field>
+            {msg && <div className={msg.tone === "bad" ? "text-sm text-bad" : "text-sm text-good"}>{msg.text}</div>}
+            <Button variant="primary" className="w-full h-10" disabled={busy || !session}>
+              {busy && <Loader2 size={16} className="animate-spin" />} Save password
+            </Button>
+          </form>
         ) : (
           <form onSubmit={submit} className="space-y-4">
             <h1 className="text-[26px] font-light tracking-tight text-ink">Sign in</h1>

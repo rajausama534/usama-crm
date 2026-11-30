@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Search, Loader2, Check } from "lucide-react";
 import { useAuth } from "@/components/Providers";
+import { db } from "@/lib/supabase";
 import { Badge, Button, Card, Input, PageHeader, Textarea, buttonClass, cx, type Tone } from "@/components/ui";
 import { fmt, isStrong, matchListing, money, type Candidate, type Listing } from "@/lib/unit-finder/match";
 
@@ -33,7 +34,12 @@ function readViaExtension(url: string) {
   });
 }
 async function readListing(url: string, text?: string): Promise<Listing> {
-  const r = await fetch("/api/unit-finder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, text }) });
+  const { data: auth } = await db.auth.getSession();
+  const r = await fetch("/api/unit-finder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(auth.session ? { Authorization: `Bearer ${auth.session.access_token}` } : {}) },
+    body: JSON.stringify({ url, text }),
+  });
   const d = await r.json().catch(() => ({ error: "The server did not answer" }));
   if (!r.ok) throw new Error(d.error || "Could not read the listing");
   return d;
