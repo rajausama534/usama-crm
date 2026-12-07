@@ -24,6 +24,14 @@ async function mapLocations(rows: any[]) {
   });
 }
 
+// A resale of the last 30 days means the owners on file are the sellers. Older sales only go into the history: the
+// owner on file may already be the buyer. Developer sales never change the status.
+const RECENT_DAYS = 30;
+const isRecentResale = (r: any) => {
+  const age = (Date.now() - Date.parse(r?.date)) / 86400000;
+  return !!r?.sold_by && !/^developer/i.test(r.sold_by) && age >= -1 && age <= RECENT_DAYS;
+};
+
 export function DxbImport() {
   const { me } = useAuth();
   const [rows, setRows] = useState<any[] | null>(null);
@@ -56,10 +64,18 @@ export function DxbImport() {
   async function go() {
     setBusy(true);
     const { data, error } = await db.rpc("crm_import_external_sales", { rows, source: "dxbinteract", dry_run: false });
+    if (error) { setBusy(false); setToast(error.message); return; }
+    const imported = ((data || []) as any[]).filter((d) => d.result === "imported");
+    let sold = 0; const failed: string[] = [];
+    for (const d of imported) {
+      const r = (rows || [])[d.idx - 1];
+      if (!isRecentResale(r)) continue;
+      const { data: n, error: e } = await db.rpc("crm_mark_unit_sold", { p_community: d.community, p_cluster: d.cluster, p_unit: d.unit, p_sale_date: r.date });
+      if (e) failed.push(`${d.cluster} ${d.unit}`); else sold += Number(n) || 0;
+    }
     setBusy(false);
-    if (error) { setToast(error.message); return; }
     setRows(null);
-    setToast(`Imported ${((data || []) as any[]).filter((d) => d.result === "imported").length} sales into unit transaction history`);
+    setToast(`Imported ${imported.length} sales, ${sold} owners marked Sold${failed.length ? `. Could not mark Sold: ${failed.join(", ")}` : ""}`);
   }
 
   return (
@@ -69,7 +85,7 @@ export function DxbImport() {
         <Button variant="primary" disabled={busy || !n("will import")} onClick={go}>{busy && <Loader2 size={15} className="animate-spin" />}{busy ? "Importing…" : `Import ${n("will import")} sales`}</Button>
       </>}>
         {rows && <>
-          <p className="text-[13px] text-ink-2">{rows.length} sales read from the page you were viewing. A sale is only linked when its unit number exists exactly once in the matching CRM cluster. Nothing existing is changed.</p>
+          <p className="text-[13px] text-ink-2">{rows.length} sales read from the page you were viewing. A sale is only linked when its unit number exists exactly once in the matching CRM cluster. Owners of a unit resold in the last {RECENT_DAYS} days are marked Sold; nothing else is changed.</p>
           <div className="grid grid-cols-3 gap-2 my-4">
             {([["Will import", n("will import")], ["Already stored", n("already stored")], ["Skipped", preview.length - n("will import") - n("already stored")]] as const).map(([l, v]) => (
               <div key={l} className="rounded-2xl bg-surface-2 p-3"><div className="text-xs text-ink-2">{l}</div><div className="text-xl text-ink num">{v}</div></div>
